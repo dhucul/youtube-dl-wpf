@@ -49,7 +49,7 @@ internal sealed class HlsLiveRecorder(MediaHttp http)
             if(overlap.RecoveryIdentity is not null){sequenceOffset=checked((long)anchor.Sequence-(long)overlap.Sequence);discontinuityOffset=anchor.Discontinuity-overlap.DiscontinuitySequence;}
             initial=Normalize(initial);overlap=initial.MediaSegments.Single(segment=>AdaptiveFragmentCheckpoint.Hash(Identity(segment))==saved.Single(row=>row.Media==anchor).Row.Identity);
             if(saved.Any(row=>row.Media.Kind!="media"||!double.IsFinite(row.Media.Duration)||row.Media.Duration is <=0 or >86400||row.Media.TrimStart<0||row.Media.TrimEnd<0)||
-                saved.Zip(saved.Skip(1)).Any(pair=>pair.Second.Media.Sequence!=pair.First.Media.Sequence+1||pair.Second.Media.Discontinuity<pair.First.Media.Discontinuity||
+                saved.Zip(saved.Skip(1)).Any(pair=>pair.Second.Media.Sequence!=(UInt128)pair.First.Media.Sequence+1||pair.Second.Media.Discontinuity<pair.First.Media.Discontinuity||
                     pair.First.Media.Time is { } time&&pair.Second.Media.Time is { } nextTime&&Math.Abs((nextTime-time.AddSeconds(pair.First.Media.Duration)).TotalSeconds)>0.05))
                 throw new InvalidDataException("The saved live prefix contains a sequence or timeline gap.");
         }
@@ -71,7 +71,7 @@ internal sealed class HlsLiveRecorder(MediaHttp http)
         var downloader=new HlsDownloader(http){NoContinue=true,NoPart=request.NoPart,BufferSize=request.BufferSize,NoResizeBuffer=request.NoResizeBuffer,HttpChunkSize=request.HttpChunkSize};
         var current=initial;double duration=0;long downloaded=0;
         // Normal recording starts near the live edge; EVENT/from-start explicitly preserves the exposed beginning.
-        ulong? next=InitialSequence(initial,Window,request.LiveFromStart);
+        UInt128? next=InitialSequence(initial,Window,request.LiveFromStart);
         if(saved.Length>0)next=overlap!.Sequence;
         else if(recovery is {Records.Count:>0})next=initial.MediaSegments.First(segment=>AdaptiveFragmentCheckpoint.Hash(Identity(segment))==recovery.Records[0].Identity||AdaptiveFragmentCheckpoint.Hash("init:"+Identity(segment))==recovery.Records[0].Identity).Sequence;
         var stale=Stopwatch.StartNew();var clock=Stopwatch.StartNew();
@@ -162,7 +162,7 @@ internal sealed class HlsLiveRecorder(MediaHttp http)
                     var url=warmed.Remove(Identity(segment),out var warm)?warm:await CaptureAsync(segment.Url,segment.Range,Identity(segment),Facts(segment),segment.Encryption,segment.Sequence,metadata).ConfigureAwait(false);
                     captured.Add(segment with {Url=url,Range=null,Encryption=encryption,Initialization=map});descriptors[segment.Sequence]=segment;
                     if(Observe is not null)await Observe(new(plain?segment with {Encryption=null,Initialization=segment.Initialization is null?null:segment.Initialization with {Encryption=null}}:segment,resources[url],map is null?null:resources[map.Url]),ct).ConfigureAwait(false);
-                    next=checked(segment.Sequence+1);duration+=segment.DurationSeconds!.Value;stale.Restart();
+                    next=(UInt128)segment.Sequence+1;duration+=segment.DurationSeconds!.Value;stale.Restart();
                     if(Window is {End:{ } end}?LiveWindow.EndOf(segment)>=end:request.LiveDurationSeconds is { } limit&&duration>=limit)break;
                 }
                 if((Window is {End:{ } endAt}?captured.Count>0&&LiveWindow.EndOf(captured[^1])>=endAt:request.LiveDurationSeconds is { } bound&&duration>=bound)||current.IsComplete)break;
@@ -255,7 +255,7 @@ internal sealed class HlsLiveRecorder(MediaHttp http)
         if(playlist.MediaSegments.Any(segment=>segment.DurationSeconds>86400 || !playlist.IsComplete&&segment.DurationSeconds>playlist.TargetDurationSeconds+0.5))
             throw new InvalidDataException("The live HLS segment timing exceeds its declared target or recording limits.");
         if(fromStart&&!playlist.IsComplete&&(playlist.PlaylistType!="EVENT"||playlist.MediaSequence!=0))throw new NotSupportedException("This live window does not expose the beginning of its event.");
-        if(playlist.MediaSegments.Zip(playlist.MediaSegments.Skip(1)).Any(pair=>pair.Second.Sequence!=pair.First.Sequence+1||pair.Second.DiscontinuitySequence<pair.First.DiscontinuitySequence))throw new InvalidDataException("The live playlist has inconsistent sequence or timeline ordering.");
+        if(playlist.MediaSegments.Zip(playlist.MediaSegments.Skip(1)).Any(pair=>pair.Second.Sequence!=(UInt128)pair.First.Sequence+1||pair.Second.DiscontinuitySequence<pair.First.DiscontinuitySequence))throw new InvalidDataException("The live playlist has inconsistent sequence or timeline ordering.");
     }
     internal static ulong? InitialSequence(HlsPlaylist initial,LiveWindow? window,bool fromStart)=>window is not null?
         initial.MediaSegments.FirstOrDefault(segment=>segment.ProgramDateTime is not null&&LiveWindow.EndOf(segment)>window.Start+TimeSpan.FromMicroseconds(1))?.Sequence:

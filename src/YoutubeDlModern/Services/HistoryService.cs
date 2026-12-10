@@ -116,6 +116,8 @@ public sealed class HistoryService : IDisposable
                     foreach (var entry in persisted)
                         entry.Url = SettingsSecrets.ProtectValue(entry.Url);
                     var json = JsonSerializer.Serialize(persisted);
+                    if (Encoding.UTF8.GetByteCount(json) > MaximumHistoryBytes)
+                        throw new InvalidDataException("History exceeds the size that can be restored. Remove entries and try again.");
                     AtomicFile.WriteAllText(FilePath, json, createBackup: false);
                     AtomicFile.WriteAllText(AtomicFile.BackupPath(FilePath), json, createBackup: false);
                 }, operationCts.Token).ConfigureAwait(false);
@@ -166,6 +168,7 @@ public sealed class HistoryService : IDisposable
             return list is not null;
         }
         catch (JsonException) { return false; }
+        catch (InvalidDataException) { return false; }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
         catch (CryptographicException) { return false; }

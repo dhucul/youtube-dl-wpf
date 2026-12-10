@@ -519,15 +519,15 @@ public partial class QueueViewModel : ObservableObject, IDisposable
             var settingsSnapshot = _settings.CreateSnapshot();
             SettingsValidation.ThrowIfInvalid(settingsSnapshot);
             var options = BuildDefaultOptions(useAnalysisAuthentication: true, settingsSnapshot);
-            if (new FileInfo(dlg.FileName).Length > MaximumBatchFileBytes)
-                throw new InvalidOperationException(
-                    $"The batch file exceeds the {Formatting.FormatBytes(MaximumBatchFileBytes)} safety limit.");
             var urls = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var invalidCount = 0;
             await using var stream = new FileStream(
                 dlg.FileName, FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (stream.Length > MaximumBatchFileBytes)
+                throw new InvalidOperationException(
+                    $"The batch file exceeds the {Formatting.FormatBytes(MaximumBatchFileBytes)} safety limit.");
             using var reader = new StreamReader(stream);
             while (await reader.ReadLineAsync(operationToken) is { } line)
             {

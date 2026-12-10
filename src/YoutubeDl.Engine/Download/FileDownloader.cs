@@ -95,12 +95,14 @@ public sealed partial class FileDownloader
             using var restart = CreateRequest(url, 0, null);
             using var full = await SendAsync(restart, ct).ConfigureAwait(false);
             full.EnsureSuccessStatusCode();
-            if (full.StatusCode == HttpStatusCode.PartialContent)
-                throw new InvalidDataException("The server returned an invalid partial response to a full download request.");
+            if (full.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.NonAuthoritativeInformation))
+                throw new InvalidDataException("The server did not return a complete media response to a full download request.");
             await WriteAsync(full, url, part, receiptPath, recovery, 0, limiter, progress, ct).ConfigureAwait(false);
             return full.Content.Headers.LastModified;
         }
         response.EnsureSuccessStatusCode();
+        if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.NonAuthoritativeInformation or HttpStatusCode.PartialContent))
+            throw new InvalidDataException("The server did not return a complete or partial media representation.");
         if (response.StatusCode != HttpStatusCode.PartialContent) existing = 0;
         await WriteAsync(response, url, part, receiptPath, recovery, existing, limiter, progress, ct).ConfigureAwait(false);
         return response.Content.Headers.LastModified;
@@ -133,7 +135,7 @@ public sealed partial class FileDownloader
         if (existing == 0) return true;
         if (receipt is null || receipt.Length is { } expected && expected != range.Length) return false;
         if (receipt.StrongTag is { } tag) return response.Headers.ETag?.Equals(tag) == true;
-        return receipt.LastModified is { } modified && response.Content.Headers.LastModified == modified;
+        return receipt.HasValidator && response.Headers.ETag is null && response.Content.Headers.LastModified == receipt.LastModified;
     }
 
     private async Task WriteAsync(HttpResponseMessage response, Uri url, string part, string receiptPath, DirectWriteRecovery? recovery, long existing,
@@ -296,6 +298,7 @@ public sealed partial class FileDownloader
         [System.Text.Json.Serialization.JsonIgnore]
         public EntityTagHeaderValue? StrongTag => EntityTagHeaderValue.TryParse(ETag, out var tag) && !tag.IsWeak ? tag : null;
         [System.Text.Json.Serialization.JsonIgnore]
-        public bool HasValidator => StrongTag is not null || LastModified is not null;
+        public bool HasValidator => StrongTag is not null || ETag is null &&
+            LastModified is { } modified && ResponseDate is { } date && date - modified >= TimeSpan.FromSeconds(60);
     }
 }

@@ -13,7 +13,7 @@ namespace YoutubeDl.Engine;
 /// </summary>
 public sealed partial class NativeEngine : IMediaEngine
 {
-    public const string Version = "0.228.1";
+    public const string Version = "0.228.2";
 
     private static readonly MediaProviderRegistry DefaultProviders = MediaProviderRegistry.CreateDefault();
     private readonly MediaProviderRegistry _providers;

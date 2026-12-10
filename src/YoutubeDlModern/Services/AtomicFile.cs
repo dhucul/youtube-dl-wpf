@@ -19,7 +19,7 @@ internal static class AtomicFile
         var source = File.Exists(path) ? path : File.Exists(BackupPath(path)) ? BackupPath(path) : null;
         if (source is null)
             return null;
-        var target = path + ".unreadable-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var target = path + ".unreadable-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
         try
         {
             File.Copy(source, target, overwrite: false);
@@ -27,7 +27,7 @@ internal static class AtomicFile
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return File.Exists(target) ? target : null;
+            return null;
         }
     }
 

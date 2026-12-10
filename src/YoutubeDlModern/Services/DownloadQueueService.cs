@@ -244,6 +244,40 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 action();
         }, null);
 
+        var progressSync = new object();
+        System.Runtime.CompilerServices.StrongBox<ProgressUpdate>? pendingSample = null;
+        void QueueProgress(ProgressUpdate update)
+        {
+            lock (progressSync)
+            {
+                if (update.Status != "downloading" || update.IsPostProcessing ||
+                    !string.IsNullOrEmpty(update.FinalFilePath) || update.DownloadedBytes is not > 0)
+                {
+                    pendingSample = null;
+                    PostIfCurrent(() => item.ApplyProgress(update));
+                    return;
+                }
+                // Unknown totals leave the last percentage intact. Preserve that transition.
+                if (pendingSample is not null && (pendingSample.Value!.TotalBytes is > 0) == (update.TotalBytes is > 0))
+                {
+                    pendingSample.Value = update;
+                    return;
+                }
+                var sample = new System.Runtime.CompilerServices.StrongBox<ProgressUpdate>(update);
+                pendingSample = sample;
+                PostIfCurrent(() =>
+                {
+                    ProgressUpdate snapshot;
+                    lock (progressSync)
+                    {
+                        snapshot = sample.Value!;
+                        if (ReferenceEquals(pendingSample, sample)) pendingSample = null;
+                    }
+                    item.ApplyProgress(snapshot);
+                });
+            }
+        }
+
         void ScheduleLogDrain()
         {
             if (Interlocked.CompareExchange(ref logDrainScheduled, 1, 0) != 0)
@@ -295,7 +329,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
             var ffmpegDir = await _ffmpeg.LocateAsync(item.SettingsSnapshot, ct).ConfigureAwait(false);
             var result = await _engine.DownloadAsync(
                 item.Url, item.Options, item.SettingsSnapshot, ffmpegDir,
-                new CallbackProgress<ProgressUpdate>(u => PostIfCurrent(() => item.ApplyProgress(u))),
+                new CallbackProgress<ProgressUpdate>(QueueProgress),
                 QueueLog, ct,
                 path => fileCommits.Add(OnUiAsync(() =>
                 {
@@ -331,7 +365,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
                 }
             }).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             await OnUiAsync(() =>
             {
@@ -346,7 +380,7 @@ public sealed class DownloadQueueService : IAsyncDisposable
             {
                 if (!ReferenceEquals(item.Cts, runCts)) return;
                 item.MarkFailed(ex.Message);
-                ItemFailed?.Invoke(this, item);
+                if (Items.Contains(item)) ItemFailed?.Invoke(this, item);
             }).ConfigureAwait(false);
         }
         finally

@@ -10,7 +10,7 @@ public sealed partial class FileDownloader
     {
         var existing = !NoContinue && File.Exists(part) ? new FileInfo(part).Length : 0L;
         var receipt = NoContinue ? null : ReadReceipt(receiptPath, url);
-        if (receipt is null || !ChunkValidator(receipt) || receipt.Length is { } total && existing > total) { existing = 0; receipt = null; }
+        if (receipt is null || !receipt.HasValidator || receipt.Length is { } total && existing > total) { existing = 0; receipt = null; }
         else existing = ReopenCompletePart(part, existing, receipt);
         while (true)
         {
@@ -32,7 +32,7 @@ public sealed partial class FileDownloader
             var range = response.Content.Headers.ContentRange!;
             var updated = new ResumeReceipt(ResourceKey(url), response.Headers.ETag?.ToString(), response.Content.Headers.LastModified, range.Length, response.Headers.Date);
             var complete = range.To == range.Length - 1;
-            if (!complete && !ChunkValidator(updated))
+            if (!complete && !updated.HasValidator)
                 return await DownloadCompleteAsync(url, part, receiptPath, recovery, limiter, progress, ct).ConfigureAwait(false);
             await WriteAsync(response, url, part, receiptPath, recovery, existing, limiter, progress, ct, complete).ConfigureAwait(false);
             if (complete) return response.Content.Headers.LastModified;
@@ -49,15 +49,13 @@ public sealed partial class FileDownloader
         await WriteAsync(response, url, part, receiptPath, recovery, 0, limiter, progress, ct).ConfigureAwait(false);
         return response.Content.Headers.LastModified;
     }
-    private static bool ChunkValidator(ResumeReceipt receipt) => receipt.StrongTag is not null || receipt.ETag is null &&
-        receipt.LastModified is { } modified && receipt.ResponseDate is { } date && date - modified >= TimeSpan.FromSeconds(60);
     private static bool ChunkRange(HttpResponseMessage response, long offset, long end, ResumeReceipt? receipt)
     {
         var range = response.Content.Headers.ContentRange;
         if (range?.Unit != "bytes" || range.From != offset || range.To is null || range.Length is not > 0 || range.To < offset || range.To > end || range.To >= range.Length ||
             response.Content.Headers.ContentLength is { } length && length != range.To - offset + 1) return false;
         if (offset == 0) return true;
-        if (receipt is null || !ChunkValidator(receipt) || receipt.Length is { } expected && expected != range.Length) return false;
+        if (receipt is null || !receipt.HasValidator || receipt.Length is { } expected && expected != range.Length) return false;
         if (receipt.StrongTag is { } tag) return response.Headers.ETag?.Equals(tag) == true;
         return response.Headers.ETag is null && response.Content.Headers.LastModified == receipt.LastModified;
     }

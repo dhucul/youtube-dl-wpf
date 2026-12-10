@@ -1,6 +1,15 @@
 # Practical native downloader release
 
-Version 1.1.8, native engine 0.228.1. This release packages the runtime-audit reliability corrections below with Inno Setup 7. It retains the 1.1.7 Facebook static DASH playback and session renewal corrections, the 1.1.6 best video and original audio defaults and earlier reliability fixes. The earlier YouTube, public Facebook and common video-page evidence is preserved below; private-account coverage has not been expanded.
+Version 1.1.9 includes native engine 0.228.2 and packages the 15 fixes from the engineering audit.
+
+## 1.1.9 reliability corrections
+
+- Progressive downloads validate the response status before publishing media and require a strong validator before appending to partial files.
+- Settings and history can recover from oversized primary stores. Both writers check the serialized size before replacing either copy. Literal credentials beginning with the storage prefix are encrypted on save.
+- The queue coalesces numeric progress updates, reports provider cancellation as a failure and suppresses late failure notifications for removed jobs. Batch import checks the size of the file it opened.
+- HLS handles the final legal sequence number, validates integer target durations, recognizes I-frame-only playlists and avoids unnecessary timestamp calculations and allocations.
+
+The patched checkout passed 3,714 core engine checks, 210 application checks, 55 audit checks and 21 additional FFmpeg cases.
 
 ## 1.1.8 runtime-audit corrections (2026-10-27)
 

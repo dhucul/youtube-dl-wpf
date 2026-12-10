@@ -1,6 +1,6 @@
 #define MyAppName "YoutubeDL Modern"
 #ifndef MyAppVersion
-#define MyAppVersion "1.1.8"
+#define MyAppVersion "1.1.9"
 #endif
 #define MyAppPublisher "YoutubeDL Modern"
 #define MyAppExeName "YoutubeDlModern.exe"

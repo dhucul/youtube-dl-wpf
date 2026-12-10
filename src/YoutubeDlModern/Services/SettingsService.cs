@@ -62,6 +62,8 @@ public sealed class SettingsService
         persisted.Auth.TwoFactor = string.Empty; // One-time codes must never be written to disk.
         SettingsSecrets.Protect(persisted);
         var serialized = JsonSerializer.Serialize(persisted, JsonOptions);
+        if (Encoding.UTF8.GetByteCount(serialized) > MaximumSettingsBytes)
+            throw new InvalidDataException("Settings exceed the size that can be restored. Reduce the saved text and try again.");
         AtomicFile.WriteAllText(FilePath, serialized, createBackup: false);
         // Store only protected data in the recovery file. Copying a legacy primary
         // before migration would preserve its plaintext credentials indefinitely.
@@ -107,6 +109,7 @@ public sealed class SettingsService
         {
             return false;
         }
+        catch (InvalidDataException) { return false; }
         catch (IOException)
         {
             return false;

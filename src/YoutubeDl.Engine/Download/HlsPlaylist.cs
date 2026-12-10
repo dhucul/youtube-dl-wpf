@@ -82,9 +82,10 @@ public static class HlsPlaylistParser
         {
             if (line == "#EXT-X-ENDLIST") complete = true;
             else if(line.StartsWith("#EXT-X-TARGETDURATION:",StringComparison.Ordinal))
-            { if(targetDuration is not null||!double.TryParse(line[22..],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var target)||!double.IsFinite(target)||target<0||target>86400)throw new InvalidDataException("The HLS target duration is invalid.");targetDuration=target; }
+            { if(targetDuration is not null||!uint.TryParse(line.AsSpan(22),NumberStyles.None,CultureInfo.InvariantCulture,out var target)||target>86400)throw new InvalidDataException("The HLS target duration is invalid.");targetDuration=target; }
             else if(line.StartsWith("#EXT-X-PLAYLIST-TYPE:",StringComparison.Ordinal))
             { if(playlistType is not null||line[21..] is not ("EVENT" or "VOD"))throw new InvalidDataException("The HLS playlist type is invalid.");playlistType=line[21..]; }
+            else if (line == "#EXT-X-I-FRAMES-ONLY") unsupported.Add("I-frame-only media");
             else if(line.StartsWith("#EXT-X-SKIP:",StringComparison.Ordinal)) unsupported.Add("delta live playlists");
             else if(line.StartsWith("#EXT-X-PROGRAM-DATE-TIME:",StringComparison.Ordinal))
             {var value=line[25..];if(pendingProgramTime is not null || !System.Text.RegularExpressions.Regex.IsMatch(value,@"(?:Z|[+-][0-9]{2}:?[0-9]{2})$",System.Text.RegularExpressions.RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)) || !DateTimeOffset.TryParse(value,CultureInfo.InvariantCulture,DateTimeStyles.None,out var time))throw new InvalidDataException("The HLS program-time mapping is invalid.");pendingProgramTime=time;}
@@ -183,11 +184,14 @@ public static class HlsPlaylistParser
                 if (master) throw new InvalidDataException("The HLS playlist mixes variants and media segments.");
                 var range = pendingRange is null ? null : ReadRange(pendingRange, mediaUrl, previousUrl, previousRange);
                 if (segments.Count >= 100000) throw new InvalidDataException("The HLS playlist contains too many segments.");
+                if (segments.Count > 0)
+                {
+                    if (sequence == ulong.MaxValue) throw new InvalidDataException("The HLS media sequence overflowed.");
+                    sequence++;
+                }
                 segments.Add(new(mediaUrl, sequence, range, encryption, initialization, pendingDuration, discontinuity,pendingProgramTime));
                 pendingProgramTime=null;
                 pendingDuration = null;
-                if (sequence == ulong.MaxValue) throw new InvalidDataException("The HLS media sequence overflowed.");
-                sequence++;
                 previousUrl = mediaUrl;
                 previousRange = range;
                 pendingRange = null;
@@ -196,18 +200,40 @@ public static class HlsPlaylistParser
         if (pendingVariant || pendingRange is not null || pendingDuration is not null) throw new InvalidDataException("The HLS playlist ends with an incomplete segment descriptor.");
         if (renditions.Count > 0 && !master) unsupported.Add("audio rendition declarations in a media playlist");
         if (subtitles.Count > 0 && !master) unsupported.Add("subtitle rendition declarations in a media playlist");
-        var positions=segments.Select((segment,index)=>(segment.Sequence,index)).ToDictionary(item=>item.Sequence,item=>item.index);
-        foreach(var group in segments.GroupBy(segment=>segment.DiscontinuitySequence))
+        for (var start = 0; start < segments.Count;)
         {
-            var items=group.ToArray();var first=Array.FindIndex(items,item=>item.ProgramDateTime is not null);if(first<0)continue;
-            var time=items[first].ProgramDateTime!.Value;
-            for(var index=first-1;index>=0;index--){if(items[index].DurationSeconds is not >0)break;time=time.AddSeconds(-items[index].DurationSeconds!.Value);items[index]=items[index] with {ProgramDateTime=time};}
-            DateTimeOffset? previousEnd=null;
-            foreach(var item in items)
-            {var current=item.ProgramDateTime??previousEnd;if(current is not null){var replacement=item with {ProgramDateTime=current};segments[positions[item.Sequence]]=replacement;previousEnd=item.DurationSeconds is >0?current.Value.AddSeconds(item.DurationSeconds.Value):null;}}
+            int end = start;
+            int anchor = -1;
+            while (end < segments.Count && segments[end].DiscontinuitySequence == segments[start].DiscontinuitySequence)
+            {
+                if (anchor < 0 && segments[end].ProgramDateTime.HasValue) anchor = end;
+                end++;
+            }
+            if (anchor >= 0)
+            {
+                var time = segments[anchor].ProgramDateTime!.Value;
+                for (int i = anchor - 1; i >= start && segments[i].DurationSeconds is > 0; i--)
+                {
+                    time = Shift(time, -segments[i].DurationSeconds!.Value);
+                    segments[i] = segments[i] with { ProgramDateTime = time };
+                }
+                for (int i = anchor + 1; i < end; i++)
+                {
+                    if (segments[i].ProgramDateTime is null && segments[i-1].ProgramDateTime is { } previous &&
+                        segments[i-1].DurationSeconds is > 0)
+                        segments[i] = segments[i] with { ProgramDateTime = Shift(previous, segments[i-1].DurationSeconds!.Value) };
+                }
+            }
+            start = end;
         }
         return new HlsPlaylist { IsMaster = master, Variants = variants, AudioRenditions = renditions, SubtitleRenditions = subtitles, Segments = segments.Select(segment => segment.Url).ToArray(), MediaSegments = segments,
             IsComplete = complete, SourceUrl=playlistUrl,TargetDurationSeconds=targetDuration,MediaSequence=mediaSequence,PlaylistType=playlistType,UnsupportedFeatures = unsupported.ToArray() };
+    }
+
+    private static DateTimeOffset Shift(DateTimeOffset time, double seconds)
+    {
+        try { return time.AddSeconds(seconds); }
+        catch (ArgumentOutOfRangeException ex) { throw new InvalidDataException("The HLS program time is outside the supported calendar.", ex); }
     }
 
     private static HlsByteRange ReadRange(string value, Uri url, Uri? previousUrl, HlsByteRange? previous)

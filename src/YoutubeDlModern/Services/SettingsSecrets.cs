@@ -51,7 +51,7 @@ internal static class SettingsSecrets
 
     internal static string ProtectValue(string value)
     {
-        if (string.IsNullOrEmpty(value) || value.StartsWith(Prefix, StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(value))
             return value;
         var plaintext = Encoding.UTF8.GetBytes(value);
         try
